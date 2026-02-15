@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>T.C. Tapu ve Kadastro Genel Müdürlüğü - Taşınmaz Sorgulama</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif; }
+    body { background: #f0f4f8; color: #0f172a; line-height: 1.6; }
+    .header {
+      background: linear-gradient(to right, #1e3a8a, #0f172a);
+      color: white; padding: 1.2rem; text-align: center;
+      font-size: 1.35rem; font-weight: 700; border-bottom: 4px solid #3b82f6;
+    }
+    .container {
+      max-width: 1200px; margin: 1.5rem auto; background: white;
+      padding: 1.6rem; border-radius: 10px; box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+    }
+    .hidden { display: none; }
+    .form-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 1.1rem; margin-bottom: 1.6rem;
+    }
+    select, input {
+      padding: 0.95rem; border: 1px solid #94a3b8; border-radius: 8px;
+      font-size: 1rem; background: #f8fafc; width: 100%;
+    }
+    button {
+      padding: 0.95rem 1.8rem; border: none; border-radius: 8px;
+      font-size: 1rem; font-weight: 600; cursor: pointer;
+      background: #1d4ed8; color: white;
+    }
+    button:hover { background: #1e40af; }
+    .actions { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1.4rem 0; }
+    #map { height: 52vh; min-height: 320px; margin-top: 1rem; border-radius: 10px; border: 1px solid #cbd5e1; }
+    .result-box {
+      margin-top: 1.6rem; padding: 1.4rem; background: #f8fafc;
+      border: 1px solid #cbd5e1; border-radius: 10px;
+    }
+    .login-box {
+      max-width: 420px; margin: 6rem auto 2rem; background: white;
+      padding: 2rem; border-radius: 10px; box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+    }
+    @media (max-width: 640px) {
+      .container { margin: 1rem; padding: 1.2rem; }
+      .form-grid { grid-template-columns: 1fr; }
+      button { width: 100%; }
+    }
+    .loading { color: #666; font-style: italic; }
+  </style>
+</head>
+<body>
+
+<div class="header">T.C. Tapu ve Kadastro Genel Müdürlüğü<br>Taşınmaz Bilgi Sorgulama Sistemi</div>
+
+<div class="login-box" id="loginBox">
+  <h3>Kurumsal Kullanıcı Girişi</h3>
+  <input type="text" id="username" placeholder="Kullanıcı Adı / T.C. Kimlik No" style="margin-bottom:1.1rem;">
+  <input type="password" id="password" placeholder="Şifre" style="margin-bottom:1.1rem;">
+  <button onclick="girisYap()">Giriş Yap</button>
+</div>
+
+<div class="container hidden" id="mainPanel">
+
+  <h3>Taşınmaz Bilgisi Sorgulama</h3>
+
+  <div class="form-grid">
+    <select id="il" onchange="ilceleriYukle()">
+      <option value="">İl Seçiniz</option>
+    </select>
+
+    <select id="ilce" onchange="mahalleleriYukle()">
+      <option value="">İlçe Seçiniz</option>
+    </select>
+
+    <select id="mahalle" onchange="haritayiGuncelle()">
+      <option value="">Mahalle Seçiniz</option>
+    </select>
+
+    <input type="text" id="ada" placeholder="Ada No">
+    <input type="text" id="parsel" placeholder="Parsel No">
+    <input type="text" id="malik" placeholder="Malik Adı Soyadı" value="Örnek Malik">
+  </div>
+
+  <div class="actions">
+    <button onclick="sorgula()">Sorgula</button>
+    <button onclick="pdfIndir()">Raporu PDF Olarak İndir</button>
+  </div>
+
+  <div class="result-box hidden" id="sonucAlani">
+    <h4>Taşınmaz Bilgileri</h4>
+    <p><strong>İl:</strong> <span id="rIl">-</span></p>
+    <p><strong>İlçe:</strong> <span id="rIlce">-</span></p>
+    <p><strong>Mahalle:</strong> <span id="rMahalle">-</span></p>
+    <p><strong>Ada:</strong> <span id="rAda">-</span></p>
+    <p><strong>Parsel:</strong> <span id="rParsel">-</span></p>
+    <p><strong>Malik:</strong> <span id="rMalik">-</span></p>
+    <p><strong>Alan (yaklaşık):</strong> <span id="rAlan">-</span> m²</p>
+    <p><strong>Nitelik:</strong> Arsa / Konut / Tarla</p>
+    <p><strong>Sorgu Tarihi:</strong> <span id="sorguTarihi">-</span></p>
+  </div>
+
+  <div id="map"></div>
+
+</div>
+
+<script>
+// Türkiye'nin 81 ili (alfabetik)
+const iller = [
+  "Adana","Adıyaman","Afyonkarahisar","Ağrı","Aksaray","Amasya","Ankara","Antalya","Ardahan","Artvin","Aydın","Balıkesir","Bartın","Batman","Bayburt","Bilecik","Bingöl","Bitlis","Bolu","Burdur","Bursa","Çanakkale","Çankırı","Çorum","Denizli","Diyarbakır","Düzce","Edirne","Elazığ","Erzincan","Erzurum","Eskişehir","Gaziantep","Giresun","Gümüşhane","Hakkari","Hatay","Iğdır","Isparta","İstanbul","İzmir","Kahramanmaraş","Karabük","Karaman","Kars","Kastamonu","Kayseri","Kilis","Kırıkkale","Kırklareli","Kırşehir","Kocaeli","Konya","Kütahya","Malatya","Manisa","Mardin","Mersin","Muğla","Muş","Nevşehir","Niğde","Ordu","Osmaniye","Rize","Sakarya","Samsun","Siirt","Sinop","Sivas","Şanlıurfa","Şırnak","Tekirdağ","Tokat","Trabzon","Tunceli","Uşak","Van","Yalova","Yozgat","Zonguldak"
+];
+
+let map, marker, polygonLayer;
+
+function girisYap() {
+  const user = document.getElementById("username").value.trim();
+  const pass = document.getElementById("password").value;
+  if (user && pass.length > 3) {
+    document.getElementById("loginBox").classList.add("hidden");
+    document.getElementById("mainPanel").classList.remove("hidden");
+    illeriYukle();
+    haritayiBaslat();
+  } else {
+    alert("Geçerli kullanıcı adı ve şifre giriniz.");
+  }
+}
+
+async function illeriYukle() {
+  const select = document.getElementById("il");
+  select.innerHTML = '<option value="">İl Seçiniz</option>';
+
+  iller.sort().forEach(il => {
+    const opt = document.createElement("option");
+    opt.value = il;
+    opt.textContent = il;
+    select.appendChild(opt);
+  });
+}
+
+async function ilceleriYukle() {
+  const il = document.getElementById("il").value;
+  const ilceSelect = document.getElementById("ilce");
+  ilceSelect.innerHTML = '<option value="">İlçe Seçiniz</option>';
+  document.getElementById("mahalle").innerHTML = '<option value="">Mahalle Seçiniz</option>';
+
+  if (!il) return;
+
+  try {
+    const res = await fetch(`https://turkiyeapi.dev/api/v1/provinces/${il}`);
+    const data = await res.json();
+    if (data.status === "OK" && data.data.districts) {
+      data.data.districts.forEach(ilce => {
+        const opt = document.createElement("option");
+        opt.value = ilce.name;
+        opt.textContent = ilce.name;
+        ilceSelect.appendChild(opt);
+      });
+    }
+  } catch (err) {
+    console.error("İlçe yüklenemedi:", err);
+    ilceSelect.innerHTML += '<option value="">Hata oluştu</option>';
+  }
+  haritayiGuncelle();
+}
+
+async function mahalleleriYukle() {
+  const il = document.getElementById("il").value;
+  const ilce = document.getElementById("ilce").value;
+  const mahalleSelect = document.getElementById("mahalle");
+  mahalleSelect.innerHTML = '<option value="">Mahalle Seçiniz</option>';
+
+  if (!il || !ilce) return;
+
+  try {
+    const res = await fetch(`https://turkiyeapi.dev/api/v1/provinces/${il}`);
+    const data = await res.json();
+    if (data.status === "OK") {
+      const foundIlce = data.data.districts.find(d => d.name === ilce);
+      if (foundIlce && foundIlce.neighbourhoods) {
+        foundIlce.neighbourhoods.forEach(mah => {
+          const opt = document.createElement("option");
+          opt.value = mah.name;
+          opt.textContent = mah.name;
+          mahalleSelect.appendChild(opt);
+        });
+      }
+    }
+  } catch (err) {
+    console.error("Mahalle yüklenemedi:", err);
+    mahalleSelect.innerHTML += '<option value="">Hata oluştu</option>';
+  }
+  haritayiGuncelle();
+}
+
+function haritayiBaslat() {
+  map = L.map('map').setView([39.0, 35.2], 6);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+}
+
+function haritayiGuncelle() {
+  const il = document.getElementById("il").value;
+  if (!il) return;
+
+  const merkezler = {
+    "Adana": [37.0, 35.32],
+    "Ankara": [39.93, 32.86],
+    "İstanbul": [41.01, 28.98],
+    "İzmir": [38.42, 27.14],
+    "Bursa": [40.19, 29.06],
+    "Antalya": [36.90, 30.71],
+    "Konya": [37.87, 32.48],
+    "Mersin": [36.81, 34.64],
+  };
+
+  let center = merkezler[il] || [39.0, 35.2];
+
+  if (document.getElementById("ilce").value || document.getElementById("mahalle").value) {
+    center[0] += (Math.random() - 0.5) * 0.03;
+    center[1] += (Math.random() - 0.5) * 0.04;
+  }
+
+  if (marker) map.removeLayer(marker);
+  if (polygonLayer) map.removeLayer(polygonLayer);
+
+  marker = L.marker(center).addTo(map)
+    .bindPopup(`<b>\( {il}</b><br> \){document.getElementById("ilce").value || ''} ${document.getElementById("mahalle").value || ''}`);
+
+  const polyCoords = [
+    [center[0] + 0.008, center[1] - 0.010],
+    [center[0] + 0.012, center[1] + 0.006],
+    [center[0] - 0.006, center[1] + 0.011],
+    [center[0] - 0.010, center[1] - 0.005]
+  ];
+
+  polygonLayer = L.polygon(polyCoords, { color: '#1d4ed8', fillColor: '#3b82f6', fillOpacity: 0.22 }).addTo(map);
+
+  map.setView(center, document.getElementById("mahalle").value ? 15 : (document.getElementById("ilce").value ? 13 : 10));
+}
+
+function sorgula() {
+  const il     = document.getElementById("il").value;
+  const ilce   = document.getElementById("ilce").value;
+  const mahalle= document.getElementById("mahalle").value;
+  const ada    = document.getElementById("ada").value.trim();
+  const parsel = document.getElementById("parsel").value.trim();
+  const malik  = document.getElementById("malik").value.trim() || "Bilinmiyor";
+
+  if (!il || !ilce || !mahalle || !ada || !parsel) {
+    alert("Lütfen İl, İlçe, Mahalle, Ada ve Parsel bilgilerini doldurunuz.");
+    return;
+  }
+
+  const rastgeleAlan = Math.floor(Math.random() * (550 - 250 + 1)) + 250;
+
+  document.getElementById("rIl").textContent     = il;
+  document.getElementById("rIlce").textContent   = ilce;
+  document.getElementById("rMahalle").textContent= mahalle;
+  document.getElementById("rAda").textContent    = ada;
+  document.getElementById("rParsel").textContent = parsel;
+  document.getElementById("rMalik").textContent  = malik;
+  document.getElementById("rAlan").textContent   = rastgeleAlan;
+  document.getElementById("sorguTarihi").textContent = new Date().toLocaleString("tr-TR");
+
+  document.getElementById("sonucAlani").classList.remove("hidden");
+  haritayiGuncelle();
+}
+
+function pdfIndir() {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF();
+
+  doc.setFontSize(16);
+  doc.setTextColor(30, 64, 175);
+  doc.text("T.C. Tapu ve Kadastro Genel Müdürlüğü", 105, 18, { align: "center" });
+  doc.setFontSize(12);
+  doc.text("Taşınmaz Bilgi Raporu", 105, 28, { align: "center" });
+
+  doc.setFontSize(11);
+  doc.setTextColor(0);
+  let y = 45;
+  doc.text(`İl: ${document.getElementById("rIl").textContent}`, 20, y); y += 9;
+  doc.text(`İlçe: ${document.getElementById("rIlce").textContent}`, 20, y); y += 9;
+  doc.text(`Mahalle: ${document.getElementById("rMahalle").textContent}`, 20, y); y += 9;
+  doc.text(`Ada: ${document.getElementById("rAda").textContent}`, 20, y); y += 9;
+  doc.text(`Parsel: ${document.getElementById("rParsel").textContent}`, 20, y); y += 9;
+  doc.text(`Malik: ${document.getElementById("rMalik").textContent}`, 20, y); y += 9;
+  doc.text(`Alan (yaklaşık): ${document.getElementById("rAlan").textContent} m²`, 20, y); y += 9;
+  doc.text("Nitelik: Arsa / Konut / Tarla", 20, y); y += 9;
+  doc.text(`Sorgu Tarihi: ${document.getElementById("sorguTarihi").textContent}`, 20, y);
+
+  doc.setFontSize(9);
+  doc.setTextColor(100);
+  doc.text("Bu rapor simülasyon amaçlıdır. Resmi işlem için e-Devlet veya Tapu Müdürlüğü'ne başvurunuz.", 20, 280);
+
+  doc.save(`tkgm_tasinmaz_rapor_${Date.now()}.pdf`);
+}
+</script>
+</body>
+</html>
